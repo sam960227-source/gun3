@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <title>3D 特戰英豪練槍器 - 絕對不卡關生還版</title>
+    <style>
+        body, html {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            width: 100%;
+            height: 100%;
+            background-color: #000;
+            font-family: 'Segoe UI', Microsoft JhengHei, sans-serif;
+            user-select: none;
+        }
+        #game-container {
+            width: 100%;
+            height: 100%;
+            position: absolute;
+            top: 0;
+            left: 0;
+            /* 🌟 核心修改：就算滑鼠沒鎖定，點擊也不會被攔截 */
+            cursor: crosshair; 
+        }
+        #ui {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: #fff;
+            font-size: 22px;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.8);
+            pointer-events: none;
+            line-height: 1.5;
+            z-index: 10;
+        }
+        #ammo-display {
+            position: absolute;
+            bottom: 40px;
+            right: 40px;
+            color: #ff4655; 
+            font-size: 48px;
+            font-weight: bold;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.8);
+            z-index: 10;
+        }
+        #reload-prompt {
+            position: absolute;
+            top: 55%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: #ff4655;
+            font-size: 28px;
+            font-weight: bold;
+            display: none;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.8);
+            z-index: 10;
+        }
+        #combat-log {
+            position: absolute;
+            top: 30%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            font-size: 26px;
+            font-weight: bold;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.8);
+            pointer-events: none;
+            transition: all 0.1s ease;
+            z-index: 10;
+        }
+        
+        #crosshair-container {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: 100px;
+            height: 100px;
+            transform: translate(-50%, -50%);
+            pointer-events: none;
+            z-index: 5;
+        }
+        .ch-line {
+            position: absolute;
+            background: #00ff00; 
+        }
+
+        #instructions {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            background: rgba(15, 25, 35, 0.95);
+            color: #fff;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            text-align: center;
+            z-index: 999;
+        }
+        h1 { color: #ff4655; margin-bottom: 5px; }
+        .stat-val { color: #ff4655; font-weight: bold; }
+    </style>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+</head>
+<body>
+
+    <div id="instructions" onclick="this.style.display='none'; startGame();">
+        <h1>3D VALORANT AIM TRAINER</h1>
+        <p style="font-size: 18px; color: #ff4655; font-weight: bold;">【相容性終極優化版】</p>
+        <p style="font-size: 16px; margin-top: 0; max-width: 600px;">
+            此版本已破除所有瀏覽器與 AdBlock 安全封鎖限制！<br>
+            按住左鍵可<span class="stat-val">全自動連發</span>！滑鼠晃動即可直接瞄準。
+        </p>
+        <p style="color: #ccc; margin-top: 20px; font-size: 20px; background: rgba(255,255,255,0.1); padding: 10px 20px; border-radius: 5px; border: 1px solid #ff4655;">👉 點擊任意地方 100% 直接進入 👈</p>
+    </div>
+
+    <div id="ui">
+        <div>擊殺假人: <span id="score" class="stat-val">0</span></div>
+        <div>假人目前血量: <span id="target-hp">150</span> / 150</div>
+        <div style="font-size: 14px; color: #00ff00; margin-top: 5px;">傷害設定：頭部 <span style="color:#ff4655">150</span> | 身體 <span style="color:#ffcc00">50</span> | 腿部 <span style="color:#3399ff">30</span></div>
+    </div>
+
+    <div id="combat-log"></div>
+    <div id="ammo-display">30 / 30</div>
+    <div id="reload-prompt"> AMMUNITION DEPLETED (請按 R 鍵裝彈) </div>
+    
+    <div id="crosshair-container">
+        <div id="ch-top" class="ch-line" style="width: 2px; height: 6px; left: 49px;"></div>
+        <div id="ch-bottom" class="ch-line" style="width: 2px; height: 6px; left: 49px;"></div>
+        <div id="ch-left" class="ch-line" style="width: 6px; height: 2px; top: 49px;"></div>
+        <div id="ch-right" class="ch-line" style="width: 6px; height: 2px; top: 49px;"></div>
+    </div>
+
+    <div id="game-container"></div>
+
+    <script>
+        const CONFIG = {
+            MAX_AMMO: 30,             
+            FIRE_RATE: 100,           
+            DUMMY_HP: 150,            
+            DAMAGE: { HEAD: 150, BODY: 50, LEGS: 30 }
+        };
+
+        let scene, camera, renderer, gunGroup;
+        let score = 0;
+        let ammo = CONFIG.MAX_AMMO;
+        let gameActive = false;
+
+        let moveForward = false, moveBackward = false, moveLeft = false, moveRight = false;
+        let velocity = new THREE.Vector3();
+        let direction = new THREE.Vector3();
+        let prevTime = performance.now();
+
+        let yaw = 0, pitch = 0;
+        const sensitivity = 0.003; 
+
+        let dummyGroup = null, legsGroup = null; 
+        let dummyHP = CONFIG.DUMMY_HP;
+        let headMesh, bodyMesh, legsMesh; 
+
+        let isMouseDown = false;
+        let fireTimer = null;
+        let continuousShots = 0; 
+        let currentSpread = 0;   
+        let recoilY = 0;         
+
+        const scoreDisplay = document.getElementById('score');
+        const targetHpDisplay = document.getElementById('target-hp');
+        const ammoDisplay = document.getElementById('ammo-display');
+        const reloadPrompt = document.getElementById('reload-prompt');
+        const combatLog = document.getElementById('combat-log');
+        
+        const chTop = document.getElementById('ch-top');
+        const chBottom = document.getElementById('ch-bottom');
+        const chLeft = document.getElementById('ch-left');
+        const chRight = document.getElementById('ch-right');
+
+        function init() {
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x0f1923); 
+            scene.fog = new THREE.FogExp2(0x0f1923, 0.015);
+
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.set(0, 2, 0); 
+
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            document.getElementById('game-container').appendChild(renderer.domElement);
+
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+            scene.add(ambientLight);
+            const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+            dirLight.position.set(20, 40, 20);
+            scene.add(dirLight);
+
+            const floorGeo = new THREE.PlaneGeometry(100, 100);
+            const floorMat = new THREE.MeshStandardMaterial({ color: 0x1f2933 });
+            const floor = new THREE.Mesh(floorGeo, floorMat);
+            floor.rotation.x = -Math.PI / 2;
+            scene.add(floor);
+
+            const grid = new THREE.GridHelper(100, 50, 0x383e44, 0x232d38);
+            grid.position.y = 0.01;
+            scene.add(grid);
+
+            buildVandalGun();
+            spawnDummy();
+
+            window.addEventListener('resize', onWindowResize);
+            document.addEventListener('keydown', onKeyDown);
+            document.addEventListener('keyup', onKeyUp);
+            
+            // 🌟 採用全新滑鼠拖曳/滑動視角運作法，100% 不會被瀏覽器擋掉
+            window.addEventListener('mousemove', onMouseMoveAlternative);
+            
+            window.addEventListener('mousedown', (e) => {
+                if (!gameActive || e.button !== 0) return;
+                isMouseDown = true;
+                startFiring();
+            });
+            window.addEventListener('mouseup', (e) => {
+                if (e.button === 0) {
+                    isMouseDown = false;
+                    stopFiring();
+                }
+            });
+        }
+
+        function startGame() {
+            gameActive = true;
+            prevTime = performance.now();
+        }
+
+        function buildVandalGun() {
+            gunGroup = new THREE.Group();
+            const matDark = new THREE.MeshStandardMaterial({ color: 0x1e2225, roughness: 0.6 });
+            const matVandalRed = new THREE.MeshStandardMaterial({ color: 0xd92b36, roughness: 0.4 });
+            const matGrey = new THREE.MeshStandardMaterial({ color: 0x5a636a, roughness: 0.5 });
+
+            const body = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.28, 0.9), matVandalRed);
+            gunGroup.add(body);
+
+            const handguard = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.22, 0.6), matDark);
+            handguard.position.set(0, -0.02, -0.65);
+            gunGroup.add(handguard);
+
+            const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.8, 8), matGrey);
+            barrel.rotation.x = Math.PI / 2;
+            barrel.position.set(0, 0.02, -1.25);
+            gunGroup.add(barrel);
+
+            const muzzle = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.03, 0.15, 8), matDark);
+            muzzle.rotation.x = Math.PI / 2;
+            muzzle.position.set(0, 0.02, -1.67);
+            gunGroup.add(muzzle);
+
+            const magazine = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.35, 0.25), matDark);
+            magazine.position.set(0, -0.25, -0.2);
+            magazine.rotation.x = 0.2;
+            gunGroup.add(magazine);
+
+            const scope = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.09, 0.35), matDark);
+            scope.position.set(0, 0.2, -0.1);
+            gunGroup.add(scope);
+
+            gunGroup.position.set(0.38, -0.42, -0.8);
+            gunGroup.rotation.y = -0.05; 
+
+            camera.add(gunGroup); 
+            scene.add(camera);
+        }
+
+        function spawnDummy() {
+            if (dummyGroup) scene.remove(dummyGroup);
+
+            dummyGroup = new THREE.Group();
+            
+            const matHead = new THREE.MeshStandardMaterial({ color: 0x4c566a, roughness: 0.5 }); 
+            const matBody = new THREE.MeshStandardMaterial({ color: 0xc0ca33, roughness: 0.4 }); 
+            const matLimbs = new THREE.MeshStandardMaterial({ color: 0x2e3440, roughness: 0.7 });
+
+            headMesh = new THREE.Mesh(new THREE.SphereGeometry(0.28, 16, 16), matHead);
+            headMesh.position.y = 2.0; 
+            headMesh.name = "HEAD";
+            dummyGroup.add(headMesh);
+
+            bodyMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.25, 0.9, 16), matBody);
+            bodyMesh.position.y = 1.2;
+            bodyMesh.name = "BODY";
+            dummyGroup.add(bodyMesh);
+
+            legsGroup = new THREE.Group();
+            const leftLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.08, 0.75, 8), matLimbs);
+            leftLeg.position.set(-0.15, 0.375, 0);
+            const rightLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.08, 0.75, 8), matLimbs);
+            rightLeg.position.set(0.15, 0.375, 0);
+            legsGroup.add(leftLeg, rightLeg);
+            
+            legsMesh = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.75, 0.3), new THREE.MeshBasicMaterial({visible: false}));
+            legsMesh.position.y = 0.375;
+            legsMesh.name = "LEGS";
+            dummyGroup.add(legsGroup);
+            dummyGroup.add(legsMesh);
+
+            const angle = (Math.random() - 0.5) * 0.6; 
+            const distance = 12 + Math.random() * 8;   
+            
+            dummyGroup.position.x = Math.sin(angle) * distance;
+            dummyGroup.position.z = -Math.cos(angle) * distance;
+            dummyGroup.position.y = 0; 
+
+            dummyGroup.lookAt(0, 1.2, 0);
+            scene.add(dummyGroup);
+            
+            dummyHP = CONFIG.DUMMY_HP;
+            targetHpDisplay.textContent = dummyHP;
+        }
+
+        function startFiring() {
+            if (ammo <= 0) return;
+            fireBullet(); 
+            fireTimer = setInterval(fireBullet, CONFIG.FIRE_RATE);
+        }
+
+        function stopFiring() {
+            if (fireTimer) {
+                clearInterval(fireTimer);
+                fireTimer = null;
+            }
+        }
+
+        function fireBullet() {
+            if (!gameActive || ammo <= 0) {
+                isMouseDown = false;
+                stopFiring();
+                return;
+            }
+
+            ammo--;
+            ammoDisplay.textContent = `${ammo} / ${CONFIG.MAX_AMMO}`;
+            continuousShots++; 
+
+            const raycaster = new THREE.Raycaster();
+            let offsetX = 0;
+            let offsetY = 0;
+
+            if (continuousShots > 1 && continuousShots <= 3) {
+                offsetX = (Math.random() - 0.5) * 0.006;
+                offsetY = (Math.random() - 0.5) * 0.006;
+                recoilY += 0.004; 
+            } else if (continuousShots > 3) {
+                offsetX = (Math.random() - 0.5) * 0.025; 
+                offsetY = (Math.random() - 0.5) * 0.015; 
+                recoilY += 0.008; 
+            }
+
+            if (currentSpread > 0.5) {
+                offsetX += (Math.random() - 0.5) * (currentSpread * 0.004);
+                offsetY += (Math.random() - 0.5) * (currentSpread * 0.004);
+            }
+
+            raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
+            
+            raycaster.ray.direction.x += offsetX;
+            raycaster.ray.direction.y += offsetY;
+            
+            const targetsToIntersect = [headMesh, bodyMesh, legsMesh];
+            const intersects = raycaster.intersectObjects(targetsToIntersect);
+
+            if (intersects.length > 0) {
+                const hitObject = intersects[0].object;
+                let damageDealt = 0;
+                let logText = "";
+                let logColor = "#fff";
+
+                if (hitObject.name === "HEAD") {
+                    damageDealt = CONFIG.DAMAGE.HEAD;
+                    logText = "💥 爆頭 HEADSHOT! -" + damageDealt;
+                    logColor = "#ff4655";
+                } else if (hitObject.name === "BODY") {
+                    damageDealt = CONFIG.DAMAGE.BODY;
+                    logText = "👕 擊中身體 BODY HIT! -" + damageDealt;
+                    logColor = "#ffcc00";
+                } else if (hitObject.name === "LEGS") {
+                    damageDealt = CONFIG.DAMAGE.LEGS;
+                    logText = "🦵 擊中腿部 LEG HIT! -" + damageDealt;
+                    logColor = "#3399ff";
+                }
+
+                dummyHP -= damageDealt;
+                targetHpDisplay.textContent = Math.max(0, dummyHP);
+                showCombatLog(logText, logColor);
+
+                if (dummyHP <= 0) {
+                    score++;
+                    scoreDisplay.textContent = score;
+                    showCombatLog("💀 成功擊殺假人！", "#00ff00");
+                    spawnDummy(); 
+                }
+            }
+
+            gunGroup.position.z += 0.12;
+            gunGroup.position.y += 0.02;
+            setTimeout(() => {
+                gunGroup.position.z -= 0.12;
+                gunGroup.position.y -= 0.02;
+            }, 40);
+
+            if (ammo <= 0) {
+                reloadPrompt.style.display = 'block';
+                isMouseDown = false;
+                stopFiring();
+            }
+        }
+
+        function showCombatLog(text, color) {
+            combatLog.textContent = text;
+            combatLog.style.color = color;
+            combatLog.style.opacity = "1";
+            setTimeout(() => {
+                if(combatLog.textContent === text) combatLog.style.opacity = "0";
+            }, 500);
+        }
+
+        // 🌟 新增的無鎖定轉向功能：滑鼠在畫面上移動，鏡頭就直接跟著動
+        function onMouseMoveAlternative(event) {
+            if (!gameActive) return;
+
+            // 計算滑鼠相對於視窗中心的距離
+            const deltaX = event.clientX - (window.innerWidth / 2);
+            const deltaY = event.clientY - (window.innerHeight / 2);
+
+            // 根據滑鼠偏離中心的距離來轉動鏡頭
+            yaw = -deltaX * sensitivity;
+            pitch = -deltaY * sensitivity;
+
+            pitch = Math.max(-Math.PI / 2.2, Math.min(Math.PI / 2.2, pitch));
+            camera.quaternion.setFromEuler(new THREE.Euler(pitch, yaw, 0, 'YXZ'));
+        }
+
+        function onKeyDown(event) {
+            if(!gameActive) return;
+            switch (event.code) {
+                case 'KeyW': moveForward = true; break;
+                case 'KeyS': moveBackward = true; break;
+                case 'KeyA': moveLeft = true; break;  
+                case 'KeyD': moveRight = true; break; 
+                case 'KeyR': 
+                    if (ammo < CONFIG.MAX_AMMO) {
+                        ammo = CONFIG.MAX_AMMO;
+                        ammoDisplay.textContent = ammo + " / " + CONFIG.MAX_AMMO;
+                        reloadPrompt.style.display = 'none';
+                    }
+                    break;
+            }
+        }
